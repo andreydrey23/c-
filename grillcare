@@ -1,0 +1,676 @@
+#include <iostream>
+#include <vector>
+#include <string>
+#include <algorithm>
+#include <fstream>
+#include <sstream>
+#include <iomanip>
+#include <ctime>
+#include <map>
+#include <random>
+#include <unordered_map>
+#include <functional>
+#include <limits>
+#include <regex>
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+
+
+using namespace std;
+
+// ============================ UTILITIES ============================
+
+void clearScreen() {
+#ifdef _WIN32
+    system("cls");
+#else
+    system("clear");
+#endif
+}
+
+void clearInput() {
+    cin.clear();
+    cin.ignore(numeric_limits<streamsize>::max(), '\n');
+}
+
+string hashPassword(const string& pass) {
+    hash<string> hasher;
+    return to_string(hasher(pass));
+}
+
+// Trim leading and trailing whitespace
+string trim(const string& str) {
+    size_t first = str.find_first_not_of(" \t\n\r\f\v");
+    if (first == string::npos) return "";
+    size_t last = str.find_last_not_of(" \t\n\r\f\v");
+    return str.substr(first, (last - first + 1));
+}
+
+// ============================ VALIDATION ============================
+
+bool isValidName(const string& name) {
+    return !name.empty();
+}
+
+bool isValidDate(const string& date) {
+    regex datePattern(R"(^\d{4}-\d{2}-\d{2}$)");
+    if (!regex_match(date, datePattern)) return false;
+
+    int y, m, d;
+    if (sscanf(date.c_str(), "%d-%d-%d", &y, &m, &d) != 3) return false;
+    if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+    return true;
+}
+
+bool isValidTime(const string& time) {
+    regex timePattern(R"(^\d{1,2}:\d{2} (AM|PM)$)");
+    if (!regex_match(time, timePattern)) return false;
+
+    int h, m;
+    char ampm[3];
+    if (sscanf(time.c_str(), "%d:%d %s", &h, &m, ampm) != 3) return false;
+    if (h < 1 || h > 12 || m < 0 || m > 59) return false;
+    return true;
+}
+
+// ============================ USER CLASS ============================
+
+class User {
+public:
+    string username;
+    string passwordHash;
+    string role;
+
+    User(string u, string p, string r)
+        : username(u), passwordHash(hashPassword(p)), role(r) {}
+};
+
+// ============================ INVENTORY ITEM ============================
+
+class InventoryItem {
+public:
+    string name;
+    int quantity;
+    string category;
+    int threshold;
+
+    InventoryItem(string n, int q, string cat, int thresh = 10)
+        : name(n), quantity(q), category(cat), threshold(thresh) {}
+
+    bool isLowStock() const {
+        return quantity <= threshold;
+    }
+};
+
+// ============================ INVENTORY MANAGER ============================
+
+class InventoryManager {
+private:
+    vector<InventoryItem> inventory;
+
+public:
+    void addItem(string name, int qty, string cat, int thresh = 10) {
+        if (qty < 0) qty = 0;
+        inventory.push_back(InventoryItem(name, qty, cat, thresh));
+    }
+
+    void updateQuantity(string name, int newQty) {
+        for (auto& item : inventory) {
+            if (item.name == name) {
+                item.quantity = max(0, newQty);
+                return;
+            }
+        }
+        cout << "Item not found.\n";
+    }
+
+    void simulateUsage() {
+        random_device rd;
+        mt19937 gen(rd());
+        uniform_int_distribution<> dis(1, 5);
+
+        for (auto& item : inventory) {
+            item.quantity -= dis(gen);
+            if (item.quantity < 0) item.quantity = 0;
+        }
+    }
+
+    void displayInventory() {
+        cout << "Inventory List:\n";
+        for (auto& item : inventory) {
+            cout << item.category << " - " << item.name
+                 << " | Qty: " << item.quantity
+                 << (item.isLowStock() ? " (Low Stock!)" : "")
+                 << "\n";
+        }
+    }
+};
+
+// ============================ RESERVATION ============================
+
+class Reservation {
+public:
+    int id;
+    string customerName;
+    string date;
+    string time;
+    int partySize;
+
+    Reservation(int i, string cust, string d, string t, int size)
+        : id(i), customerName(cust), date(d), time(t), partySize(size) {}
+};
+
+// ============================ RESERVATION MANAGER ============================
+
+class ReservationManager {
+private:
+    vector<Reservation> reservations;
+    int nextId = 1;
+
+public:
+    void loadReservations() {
+        ifstream file("reservations.txt");
+        if (!file.is_open()) return; // File doesn't exist, start fresh
+
+        string line;
+        while (getline(file, line)) {
+            stringstream ss(line);
+            string idStr, name, date, time, sizeStr;
+            getline(ss, idStr, ',');
+            getline(ss, name, ',');
+            getline(ss, date, ',');
+            getline(ss, time, ',');
+            getline(ss, sizeStr, ',');
+
+            int id = stoi(idStr);
+            int size = stoi(sizeStr);
+            reservations.push_back(Reservation(id, name, date, time, size));
+            if (id >= nextId) nextId = id + 1;
+        }
+        file.close();
+    }
+
+    void saveReservations() {
+        ofstream file("reservations.txt");
+        for (const auto& r : reservations) {
+            file << r.id << "," << r.customerName << "," << r.date << "," << r.time << "," << r.partySize << "\n";
+        }
+        file.close();
+    }
+
+    bool isDuplicate(const string& date, const string& time) {
+        for (auto& r : reservations)
+            if (r.date == date && r.time == time)
+                return true;
+        return false;
+    }
+
+    void addReservation(string cust, string date, string time, int size) {
+        reservations.push_back(Reservation(nextId++, cust, date, time, size));
+        saveReservations(); // Save after adding
+    }
+
+    void cancelReservation(int id) {
+        auto it = remove_if(reservations.begin(), reservations.end(),
+                            [id](const Reservation& r) { return r.id == id; });
+        reservations.erase(it, reservations.end());
+        saveReservations(); // Save after canceling
+    }
+
+    void displayReservations() {
+        if (reservations.empty()) {
+            cout << "No reservations.\n";
+            return;
+        }
+
+        for (auto& r : reservations) {
+            cout << "ID: " << r.id << " | " << r.customerName
+                 << " | " << r.date << " " << r.time
+                 << " | Party: " << r.partySize << "\n";
+        }
+    }
+
+    int getTotalReservations() const {
+        return reservations.size();
+    }
+};
+
+// ============================ GRILL MONITOR ============================
+
+class GrillMonitor {
+private:
+    double temperature;
+    int serviceRating;
+
+public:
+    GrillMonitor() : temperature(350.0), serviceRating(4) {}
+
+    void updateTemperature(double temp) { temperature = temp; }
+    void updateServiceRating(int rating) { serviceRating = rating; }
+
+    void displayStatus() {
+        // Use \xB0 for degree symbol (Windows safe)
+        cout << "Grill Temperature: " << temperature << "\xB0F\n";
+        cout << "Service Rating: " << serviceRating << "/5\n";
+
+        if (temperature < 300 || temperature > 400)
+            cout << "⚠ Warning: Temperature out of range!\n";
+    }
+};
+
+// ============================ FEEDBACK ============================
+
+class Feedback {
+public:
+    int id;
+    string customerName;
+    int rating;
+    string comments;
+
+    Feedback(int i, string cust, int rat, string comm)
+        : id(i), customerName(cust), rating(rat), comments(comm) {}
+};
+
+// ============================ FEEDBACK MANAGER ============================
+
+class FeedbackManager {
+private:
+    vector<Feedback> feedbacks;
+    int nextId = 1;
+
+public:
+    void addFeedback(string cust, int rating, string comments) {
+        feedbacks.push_back(Feedback(nextId++, cust, rating, comments));
+    }
+
+    void displayFeedbacks() {
+        if (feedbacks.empty()) {
+            cout << "No feedback yet.\n";
+            return;
+        }
+
+        for (auto& fb : feedbacks) {
+            cout << "ID: " << fb.id << " | " << fb.customerName
+                 << " | Rating: " << fb.rating << "/5"
+                 << " | " << fb.comments << "\n";
+        }
+    }
+
+    double getAverageRating() {
+        if (feedbacks.empty()) return 0;
+
+        double sum = 0;
+        for (auto& fb : feedbacks) sum += fb.rating;
+
+        return sum / feedbacks.size();
+    }
+};
+
+// ============================ ANALYTICS ============================
+
+class Analytics {
+private:
+    InventoryManager* invMgr;
+    ReservationManager* resMgr;
+    GrillMonitor* grillMon;
+    FeedbackManager* fbMgr;
+
+public:
+    Analytics(InventoryManager* inv, ReservationManager* res,
+              GrillMonitor* grill, FeedbackManager* fb)
+        : invMgr(inv), resMgr(res), grillMon(grill), fbMgr(fb) {}
+
+    void generateReport() {
+        cout << "=== Analytics Report ===\n";
+        cout << "Average Rating: " << fbMgr->getAverageRating() << "/5\n";
+        cout << "Total Reservations: " << resMgr->getTotalReservations() << "\n";
+
+        ofstream report("analytics_report.txt");
+        report << "Average Rating: " << fbMgr->getAverageRating() << "\n";
+        report << "Reservations: " << resMgr->getTotalReservations() << "\n";
+        report.close();
+
+        cout << "Report saved to analytics_report.txt\n";
+    }
+};
+
+// ============================ AUTH MANAGER ============================
+
+class AuthManager {
+private:
+    vector<User> users;
+
+public:
+    AuthManager() {
+        users.push_back(User("admin", "admin123", "Admin"));
+        users.push_back(User("staff", "staff123", "Staff"));
+    }
+
+    bool authenticate(string username, string password) {
+        string hashed = hashPassword(password);
+
+        for (auto& u : users)
+            if (u.username == username && u.passwordHash == hashed)
+                return true;
+
+        return false;
+    }
+};
+
+// ============================ HELP MENU ============================
+
+void displayHelp() {
+    cout << "\n=== GrillCare Help ===\n";
+    cout << "1. Inventory Management\n2. Reservations\n3. Grill Monitor\n";
+    cout << "4. Customer Feedback\n5. Analytics\n";
+    cout << "System requires login for security.\n\n";
+}
+
+// ============================ MAIN PROGRAM ============================
+   void bannerText(){
+        wcout << L"\n\n";
+        wcout << L"\t\t\t┌──────────────────────────────────────────────────────────────────────────────────────┐\n";
+        wcout << L"\t\t\t│   ██████    ██████   ████   ██      ██         ██████      ██      ██████    ██████  │\n";
+        wcout << L"\t\t\t│  ██         ██   ██   ██    ██      ██        ██         ██  ██    ██   ██   ██      │\n";
+        wcout << L"\t\t\t│  ██    ██   ██████    ██    ██      ██        ██        ████████   ██████    ████    │\n";
+        wcout << L"\t\t\t│  ██    ██   ██   ██   ██    ██      ██        ██        ██    ██   ██   ██   ██      │\n";
+        wcout << L"\t\t\t│   ██████    ██   ██  ████   ██████  ██████     ██████   ██    ██   ██   ██   ██████  │\n";
+        wcout << L"\t\t\t│                                                                                      │\n";
+        wcout << L"\t\t\t└──────────────────────────────────────────────────────────────────────────────────────┘\n\n";
+   }
+  int main() {
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    _setmode(_fileno(stdout), _O_U8TEXT);
+
+    bannerText();
+    system("pause");
+
+
+    AuthManager authMgr;
+    string username, password;
+
+    int attempts = 0;
+    const int maxAttempts = 3;
+    bool loggedIn = false;
+
+    while (attempts < maxAttempts) {
+        clearScreen();
+
+        cout << "==================================== GrillCare Login ====================================\n";
+        cout << "Username: ";
+        cin >> username;
+        cout << "Password: ";
+        cin >> password;
+
+        // AUTHENTICATION
+        if (authMgr.authenticate(username, password)) {
+            cout << "\nLogin Successful!\n";
+            loggedIn = true;
+            break;
+        } else {
+            cout << "\nInvalid Login. Attempts left: " << (maxAttempts - attempts - 1) << "\n";
+            attempts++;
+
+            if (attempts < maxAttempts) {
+                cout << "Press Enter to try again...";
+                clearInput();
+                cin.get();
+            }
+        }
+    }
+
+    if (!loggedIn) {
+        cout << "\nToo many failed attempts. Exiting...\n";
+        return 0;
+    }
+
+    // Continue program…
+    cout << "\nWelcome to GrillCare System!\n";
+
+
+
+    InventoryManager invMgr;
+    ReservationManager resMgr;
+    GrillMonitor grillMon;
+    FeedbackManager fbMgr;
+    Analytics analytics(&invMgr, &resMgr, &grillMon, &fbMgr);
+
+    // Load reservations from file at startup
+    resMgr.loadReservations();
+
+    // Sample data
+    invMgr.addItem("Steak", 50, "Meats");
+    invMgr.addItem("Fries", 100, "Sides");
+    fbMgr.addFeedback("Anna", 5, "Great food!");
+
+    int choice;
+
+    do {
+        clearScreen();
+        cout << "=== GrillCare IoT Management System ===\n";
+        cout << "1. Inventory Management\n";
+        cout << "2. Reservation Management\n";
+        cout << "3. Grill Monitoring\n";
+        cout << "4. Customer Feedback\n";
+        cout << "5. Analytics & Reporting\n";
+        cout << "6. Help\n";
+        cout << "0. Exit\n";
+        cout << "Choice: ";
+        cin >> choice;
+        clearInput();
+
+        switch (choice) {
+        case 1: {
+            int sub;
+            do {
+                clearScreen();
+                cout << "=== Inventory Management ===\n";
+                cout << "1. Add Item\n2. Update Quantity\n3. Simulate IoT Usage\n4. Display\n0. Back\n";
+                cin >> sub;
+                clearInput();
+
+                if (sub == 1) {
+                    string name, cat;
+                    int qty, thresh;
+
+                    cout << "Name: ";
+                    getline(cin, name);  // Removed clearInput() before getline to fix double input
+                    name = trim(name);  // Trim spaces from item name
+
+                    cout << "Quantity: ";
+                    cin >> qty;
+                    clearInput();
+
+                    do {
+                        cout << "Category: ";
+                        getline(cin, cat);  // Removed clearInput() before getline
+                        cat = trim(cat);  // Trim spaces from category
+                        if (cat.empty()) cout << "Category cannot be empty.\n";
+                    } while (cat.empty());
+
+                    cout << "Low-stock threshold: ";
+                    cin >> thresh;
+                    clearInput();
+
+                    invMgr.addItem(name, qty, cat, thresh);
+                } else if (sub == 2) {
+                    string name;
+                    int qty;
+
+                    cout << "Item name: ";
+                    getline(cin, name);  // Removed clearInput() before getline
+                    name = trim(name);  // Trim spaces from item name for matching
+
+                    cout << "New quantity: ";
+                    cin >> qty;
+                    clearInput();
+
+                    invMgr.updateQuantity(name, qty);
+                } else if (sub == 3) {
+                    invMgr.simulateUsage();
+                    cout << "IoT usage simulated.\nPress enter...";
+                    cin.get();
+                } else if (sub == 4) {
+                    invMgr.displayInventory();
+                    cout << "Enter to continue...";
+                    cin.get();
+                }
+            } while (sub != 0);
+            break;
+        }
+
+        case 2: {
+            int sub;
+            do {
+                clearScreen();
+                cout << "=== Reservation Management ===\n";
+                cout << "1. Add\n2. Cancel\n3. Display\n0. Back\n";
+                cin >> sub;
+                clearInput();
+
+                if (sub == 1) {
+                    string name, date, time;
+                    int size;
+
+                    do {
+                        cout << "Customer Name: ";
+                        getline(cin, name);  // Removed clearInput() before getline to fix double input
+                        name = trim(name);  // Trim spaces from customer name
+                        if (!isValidName(name)) cout << " Warning: Name cannot be empty.\n";
+                    } while (!isValidName(name));
+
+                    do {
+                        cout << "Date (YYYY-MM-DD): ";
+                        getline(cin, date);  // Removed clearInput() before getline
+                        date = trim(date);  // Trim spaces from date
+                        if (!isValidDate(date)) cout << " Warning: Invalid date format.\n";
+                    } while (!isValidDate(date));
+
+                    do {
+                        cout << "Time (HH:MM AM/PM): ";
+                        getline(cin, time);  // Removed clearInput() before getline
+                        time = trim(time);  // Trim spaces from time
+                        if (!isValidTime(time)) cout << " Warning: Invalid time format. Use HH:MM AM/PM.\n";
+                    } while (!isValidTime(time));
+
+                    if (resMgr.isDuplicate(date, time)) {
+                        cout << " Warning: Reservation already exists at this date & time.\nPress enter...";
+                        cin.get();
+                        break;
+                    }
+
+                    do {
+                        cout << "Party Size: ";
+                        cin >> size;
+                        clearInput();
+                        if (size <= 0) cout << " Warning: Party size must be positive.\n";
+                    } while (size <= 0);
+
+                    resMgr.addReservation(name, date, time, size);
+                    cout << "Reservation added successfully!\nPress enter...";
+                    cin.get();
+                } else if (sub == 2) {
+                    int id;
+                    cout << "Reservation ID: ";
+                    cin >> id;
+                    clearInput();
+                    resMgr.cancelReservation(id);
+                } else if (sub == 3) {
+                    resMgr.displayReservations();
+                    cout << "Enter to continue...";
+                    cin.get();
+                }
+            } while (sub != 0);
+            break;
+        }
+
+        case 3: {
+            double temp;
+            int rate;
+            clearScreen();
+
+            cout << "=== Grill Monitor ===\n";
+            grillMon.displayStatus();
+
+            cout << "New temp: ";
+            cin >> temp;
+            clearInput();
+
+            cout << "New rating (1-5): ";
+            cin >> rate;
+            clearInput();
+
+            grillMon.updateTemperature(temp);
+            grillMon.updateServiceRating(rate);
+            break;
+        }
+
+        case 4: {
+    int sub;
+    do {
+        clearScreen();
+        cout << "=== Customer Feedback ===\n";
+        cout << "1. Add Feedback\n2. Display Feedbacks\n0. Back\n";
+        cin >> sub;
+        clearInput();
+
+        if (sub == 1) {
+            string name, comment;
+            int rate;
+
+            // Get name
+            do {
+                cout << "Customer Name: ";
+                getline(cin, name);
+                name = trim(name);
+                if (!isValidName(name)) cout << "Name cannot be empty.\n";
+            } while (!isValidName(name));
+
+            // Get rating
+            do {
+                cout << "Rating (1-5): ";
+                cin >> rate;
+                clearInput();
+                if (rate < 1 || rate > 5) cout << "Rating must be between 1 and 5.\n";
+            } while (rate < 1 || rate > 5);
+
+            // Get comment
+            do {
+                cout << "Comment: ";
+                getline(cin, comment);
+                comment = trim(comment);
+                if (comment.empty()) cout << "Comment cannot be empty.\n";
+            } while (comment.empty());
+
+            fbMgr.addFeedback(name, rate, comment);
+            cout << "Feedback added successfully!\nPress enter to continue...";
+            cin.get();
+        } else if (sub == 2) {
+            fbMgr.displayFeedbacks();
+            cout << "Press enter to continue...";
+            cin.get();
+        }
+    } while (sub != 0);
+    break;
+}
+
+
+        case 5:
+            clearScreen();
+            analytics.generateReport();
+            cout << "Press enter...";
+            cin.get();
+            break;
+
+        case 6:
+            displayHelp();
+            cout << "Press enter...";
+            cin.get();
+            break;
+        }
+    } while (choice != 0);
+
+    return 0;
+}
